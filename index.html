@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An interactive traffic experiment: noise alone creates phantom jams that travel backwards, and smooth drivers dissolve them.">
+<title>Phantom Jam — an interactive traffic experiment</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #06090e;
+    --panel: #0b1119;
+    --panel-2: #0e1520;
+    --line: #1b2838;
+    --ink: #dce8f5;
+    --dim: #7f91a8;
+    --dim-2: #7b8fa8;
+    --accent: #5ef2d6;
+    --hot: #ff5d5d;
+    --amber: #ffb347;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 20% -10%, rgba(94, 242, 214, 0.06), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(255, 93, 93, 0.05), transparent 55%),
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 26px 24px 64px; }
+
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 20px; }
+  .title-block h1 {
+    font-family: var(--mono);
+    font-size: clamp(28px, 4vw, 44px);
+    letter-spacing: 0.14em;
+    margin: 0;
+    font-weight: 700;
+    color: #f2f8ff;
+  }
+  .title-block h1 .spark { color: var(--accent); }
+  .title-block p {
+    margin: 8px 0 0;
+    color: var(--dim);
+    max-width: 720px;
+    font-size: 14.5px;
+  }
+  .title-block p b { color: var(--ink); font-weight: 600; }
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    color: var(--accent);
+    border: 1px solid rgba(94, 242, 214, 0.35);
+    background: rgba(94, 242, 214, 0.06);
+    padding: 6px 10px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+  @media (max-width: 900px) {
+    .layout { display: flex; flex-direction: column; }
+    /* On narrow screens, put the live controls before the long explanation. */
+    .layout .stack { display: contents; }
+    .stack > section:nth-of-type(1) { order: 1; }
+    .stack > section:nth-of-type(2) { order: 2; }
+    aside.panel { order: 3; }
+    .stack > .explain { order: 4; }
+  }
+
+  .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .panel {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.16em;
+    color: var(--dim);
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.012);
+  }
+  .panel-head .hint { color: var(--dim-2); letter-spacing: 0.06em; text-transform: none; }
+  .panel-head .live {
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hot); box-shadow: 0 0 8px var(--hot); animation: pulse 1.6s ease-in-out infinite; }
+  .dot.paused { background: var(--dim-2); box-shadow: none; animation: none; }
+  #clock { text-transform: none; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  #road { display: block; width: 100%; height: 122px; }
+  #st { display: block; width: 100%; height: 420px; background: #080c13; }
+  .st-wrap { position: relative; }
+  .st-tag {
+    position: absolute; left: 10px;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em;
+    color: var(--dim-2); pointer-events: none; text-transform: uppercase;
+  }
+  .st-tag.now { top: 8px; color: rgba(94, 242, 214, 0.75); }
+  .st-tag.past { bottom: 8px; }
+  .st-tag.axis { right: 10px; left: auto; top: 8px; }
+
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+  .stat { background: var(--panel); padding: 12px 14px; }
+  .stat .k { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim-2); text-transform: uppercase; }
+  .stat .v { font-family: var(--mono); font-size: 22px; color: var(--ink); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 11px; color: var(--dim); margin-left: 2px; }
+  .stat .v.good { color: var(--accent); }
+  .stat .v.bad { color: var(--hot); }
+
+  .controls { padding: 14px; display: flex; flex-direction: column; gap: 16px; }
+  .ctl label { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 7px; }
+  .ctl label .name { font-size: 12.5px; color: var(--ink); }
+  .ctl label .val { font-family: var(--mono); font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .ctl .sub { color: var(--dim-2); font-size: 11px; margin-top: 5px; }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 4px; border-radius: 2px;
+    background: #1e2b3c; outline: none; margin: 0;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #062019;
+    box-shadow: 0 0 10px rgba(94, 242, 214, 0.55);
+    cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #062019;
+    box-shadow: 0 0 10px rgba(94, 242, 214, 0.55); cursor: pointer;
+  }
+  input[type="range"]:focus-visible { box-shadow: 0 0 0 3px rgba(94, 242, 214, 0.18); }
+
+  .btn-row { display: flex; gap: 8px; }
+  button {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+    color: var(--ink); background: #121c2a;
+    border: 1px solid #22334a; border-radius: 5px;
+    padding: 9px 12px; cursor: pointer;
+    transition: background 120ms, border-color 120ms, color 120ms;
+  }
+  button:hover { background: #172437; border-color: #314966; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: rgba(94, 242, 214, 0.1); border-color: rgba(94, 242, 214, 0.45); color: var(--accent); }
+  button.primary:hover { background: rgba(94, 242, 214, 0.16); }
+  button.wide { flex: 1; }
+  button.warm { color: var(--amber); border-color: rgba(255, 179, 71, 0.35); }
+
+  .presets { display: flex; flex-direction: column; gap: 7px; }
+  .presets .label, .legend .label {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--dim-2); margin-bottom: 2px;
+  }
+  .preset {
+    text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 10px; font-size: 10.5px; letter-spacing: 0.03em;
+  }
+  .preset .meta { color: var(--dim); font-size: 9.5px; }
+  .preset.active { border-color: rgba(94, 242, 214, 0.5); background: rgba(94, 242, 214, 0.07); color: var(--accent); }
+  .preset.active .meta { color: rgba(94, 242, 214, 0.7); }
+
+  .legend { display: flex; flex-direction: column; gap: 7px; }
+  .legend .bar { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #ff4c4c, #ff8a3d, #ffc14c, #99e881, #56e0c6, #5ec8ff); }
+  .legend .ends { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--dim-2); letter-spacing: 0.06em; }
+  .legend .av { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .legend .av .chip { width: 20px; height: 9px; border-radius: 2px; border: 1.5px solid #fff; background: #5ec8ff; }
+
+  .explain { margin-top: 22px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .explain { grid-template-columns: 1fr; } }
+  .prose {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
+  }
+  .prose h2 { font-family: var(--mono); font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+  .prose p { color: var(--dim); font-size: 13.5px; margin: 0 0 12px; }
+  .prose p strong { color: var(--ink); font-weight: 600; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose .eq {
+    font-family: var(--mono); font-size: 12px; color: var(--ink);
+    background: #080d14; border: 1px solid var(--line); border-radius: 5px;
+    padding: 12px 14px; margin: 14px 0; line-height: 1.7; overflow-x: auto;
+  }
+  .prose .eq span { color: var(--dim-2); }
+  details { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; }
+  details summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+  details summary:hover { color: var(--ink); }
+  details p { margin-top: 10px; }
+  a { color: var(--accent); }
+  .foot { margin-top: 26px; color: var(--dim-2); font-size: 11px; font-family: var(--mono); letter-spacing: 0.04em; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  kbd {
+    font-family: var(--mono); font-size: 10px; color: var(--ink);
+    background: #121c2a; border: 1px solid #22334a; border-bottom-width: 2px;
+    border-radius: 3px; padding: 1px 5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="title-block">
+      <h1>PHANTOM <span class="spark">JAM</span></h1>
+      <p>A ring road with no crashes, no traffic lights and no bad guys. Yet stop-and-go waves appear out of nowhere — and travel <b>backwards</b> through the traffic. Drag the sliders and watch them form, then add a few smooth drivers.</p>
+    </div>
+    <div class="badge">NAGEL–SCHRECKENBERG · 180 CELLS</div>
+  </header>
+
+  <main class="layout">
+    <div class="stack">
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Ring road — unrolled</span>
+          <span class="live"><span id="liveDot" class="dot"></span><span id="clock">t = 0.0 s</span></span>
+        </div>
+        <canvas id="road" aria-label="Animated ring road with cars colored by speed"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Space–time diagram</span>
+          <span class="hint">newest at top · 10 s of history · red waves travel ←</span>
+        </div>
+        <div class="st-wrap">
+          <canvas id="st" aria-label="Space-time diagram. Red bands are jam waves travelling backwards."></canvas>
+          <span class="st-tag now">now</span>
+          <span class="st-tag past">past</span>
+          <span class="st-tag axis">position →</span>
+        </div>
+      </section>
+
+      <section class="explain">
+      <div class="prose">
+        <h2>What am I looking at?</h2>
+        <p><strong>The top strip</strong> is a ring road cut open and laid flat: a car leaving on the right re-enters on the left. Each car speeds up when there is room and — with probability <em>p</em> — taps the brake for no reason at all. That is the entire model.</p>
+        <p><strong>The bottom panel</strong> is the same road over time, newest at the top. Each car leaves a short trail, so a trail's slope is its speed: flat trails are fast, steep trails are slow. If every car held a constant speed, you would see parallel shallow trails. Instead you see <strong>red bands sloping down-left</strong>: waves of stopped cars moving <em>backwards</em> along the road at roughly two-thirds of a car-length per step (measured for this setting), while the cars inside them are trying to move forwards.</p>
+        <p>No crash causes a jam. A single unnecessary tap of the brake is enough: the follower brakes a little harder, the next one harder still, until the disturbance becomes a standing wave. Remove the randomness and the waves disappear.</p>
+      </div>
+
+      <div class="prose">
+        <h2>The surprising part</h2>
+        <p>The same wave dynamics explain why a modest share of smoothly-driving vehicles can help <em>everyone</em>. Smooth drivers never brake at random, so they stop amplifying disturbances; they act as moving shock absorbers in the stream.</p>
+        <p>Press <strong>Phantom jam</strong>, let it fill with red, then raise <strong>Smooth drivers</strong> to 20% or 50%. Watch the stopped fraction fall and the red bands thin out. The effect is monotonic in this model: 20% smooth drivers raise average speed by about 20%, and 50% by about 57% (measured over ten seeds; see README).</p>
+        <div class="eq">
+          step: v ← min(v+1, v<sub>max</sub>, gap)<br>
+          <span>if human:</span> v ← max(0, v−1) with probability p<br>
+          <span>then move forward v cells; wrap around the ring.</span>
+        </div>
+        <details>
+          <summary>Model, honesty &amp; simplifications</summary>
+          <p>This is a Nagel–Schreckenberg-style cellular automaton with a sequential front-to-back update (leader moves first, so the update is collision-free by construction). 180 cells, v<sub>max</sub> = 5, 20 updates per second, one cell ≈ one car length. "Smooth drivers" are a minimal proxy for cooperative adaptive cruise control: they never random-brake. They are <em>not</em> a calibrated ACC/IDM model, and the percentage is a share of vehicles, not a realistic fleet forecast.</p>
+          <p>The qualitative phenomena (noise-induced jams, backward wave propagation, smoothing by low-noise vehicles) are robust. The exact numbers are illustrative. Sources and licence notes are in <code>README.md</code>.</p>
+        </details>
+      </div>
+    </section>
+    </div>
+
+    <aside class="panel">
+      <div class="stats">
+        <div class="stat" title="Average speed as a share of free-flow speed"><div class="k">Avg speed</div><div class="v" id="statSpeed">—</div></div>
+        <div class="stat" title="Share of cars currently at speed zero"><div class="k">Stopped</div><div class="v" id="statStopped">—</div></div>
+        <div class="stat" title="Density × average speed: a rough throughput measure"><div class="k">Flow index</div><div class="v" id="statFlow">—</div></div>
+        <div class="stat" title="Number of cars on the ring"><div class="k">Cars</div><div class="v" id="statCars">—</div></div>
+      </div>
+
+      <div class="controls">
+        <div class="ctl">
+          <label for="density"><span class="name">Density</span><span class="val" id="densityVal">25%</span></label>
+          <input id="density" type="range" min="5" max="50" step="1" value="25">
+          <div class="sub">Share of cells occupied. Resets the run.</div>
+        </div>
+
+        <div class="ctl">
+          <label for="noise"><span class="name">Random braking</span><span class="val" id="noiseVal">0.40</span></label>
+          <input id="noise" type="range" min="0" max="60" step="1" value="40">
+          <div class="sub">Chance per driver per step. The only source of "error".</div>
+        </div>
+
+        <div class="ctl">
+          <label for="av"><span class="name">Smooth drivers</span><span class="val" id="avVal">0%</span></label>
+          <input id="av" type="range" min="0" max="100" step="1" value="0">
+          <div class="sub">Drivers who never brake at random. Applied live.</div>
+        </div>
+
+        <div class="btn-row">
+          <button id="playBtn" class="primary wide" aria-pressed="true">❚❚ PAUSE</button>
+          <button id="jamBtn" class="warm" title="Force one random driver to stop (J)">⚡ JAM</button>
+          <button id="resetBtn" aria-label="Reset simulation" title="Restart with the same parameters (R)">↺</button>
+        </div>
+
+        <div class="presets">
+          <div class="label">Scenarios</div>
+          <button class="preset" data-preset="free"><span>Free flow</span><span class="meta">10% · no jams</span></button>
+          <button class="preset active" data-preset="jam"><span>Phantom jam</span><span class="meta">25% · 0% smooth</span></button>
+          <button class="preset" data-preset="smooth20"><span>Jam + 20% smooth</span><span class="meta">fixed seed · 20%</span></button>
+          <button class="preset" data-preset="smooth50"><span>Jam + 50% smooth</span><span class="meta">fixed seed · 50%</span></button>
+          <button class="preset" data-preset="gridlock"><span>Gridlock</span><span class="meta">40% · high noise</span></button>
+        </div>
+
+        <div class="legend">
+          <div class="label">Speed</div>
+          <div class="bar"></div>
+          <div class="ends"><span>STOPPED</span><span>FREE FLOW</span></div>
+          <div class="av"><span class="chip"></span> white top = smooth driver</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+
+  <footer class="foot">
+    <span>no libraries · no build step · runs offline</span>
+    <span><kbd>space</kbd> pause &nbsp; <kbd>R</kbd> reset &nbsp; <kbd>J</kbd> inject jam</span>
+  </div>
+</div>
+
+<script src="traffic.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const N = 180;
+  const VMAX = 5;
+  const ROWS = 200;          // space-time rows kept (10 s at 20 steps/s)
+  const STEP_MS = 50;        // 20 updates per second
+  const SEED = 20261206;
+
+  const EMPTY_RGB = [9, 13, 20];
+  const SPEED_RGB = [
+    [255, 76, 76],    // 0 — stopped
+    [255, 138, 61],   // 1
+    [255, 193, 76],   // 2
+    [153, 232, 129],  // 3
+    [86, 224, 198],   // 4
+    [94, 200, 255],   // 5 — free flow
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const road = $('road');
+  const roadCtx = road.getContext('2d');
+  const st = $('st');
+  const stCtx = st.getContext('2d');
+
+  // Offscreen buffer holds one pixel per (cell, step) and is scaled up.
+  const stBuf = document.createElement('canvas');
+  stBuf.width = N;
+  stBuf.height = ROWS;
+  const stBufCtx = stBuf.getContext('2d');
+  const stImg = stBufCtx.createImageData(N, ROWS);
+  const stRowBytes = N * 4;
+
+  const sim = new Traffic.Sim({
+    N, vmax: VMAX, density: 0.25, pBrake: 0.4, avShare: 0,
+    seed: SEED,
+  });
+
+  const state = {
+    playing: true,
+    acc: 0,
+    alpha: 1,
+    last: performance.now(),
+    flashId: -1,
+    flashUntil: 0,
+    smooth: null,
+  };
+
+  let logicalW = 900;
+  let logicalH = 122;
+  let stW = 900;
+  let stH = 420;
+
+  function fitCanvases() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    logicalW = Math.max(1, Math.round(road.clientWidth));
+    logicalH = 122;
+    road.width = Math.round(logicalW * dpr);
+    road.height = Math.round(logicalH * dpr);
+    roadCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    stW = Math.max(1, Math.round(st.clientWidth));
+    stH = 420;
+    st.width = Math.round(stW * dpr);
+    st.height = Math.round(stH * dpr);
+    stCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    stCtx.imageSmoothingEnabled = false;
+  }
+
+  function fillHistory() {
+    const d = stImg.data;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = EMPTY_RGB[0]; d[i + 1] = EMPTY_RGB[1]; d[i + 2] = EMPTY_RGB[2]; d[i + 3] = 255;
+    }
+    stBufCtx.putImageData(stImg, 0, 0);
+  }
+
+  function clearHistory() { fillHistory(); }
+
+  function resetVisual() {
+    for (const c of sim.cars) {
+      c.prevPos = c.pos;
+      c.vx = c.pos;     // unwrapped visual position
+      c.pvx = c.pos;
+    }
+  }
+
+  function configure(cfg) {
+    sim.reset(Object.assign({ N, vmax: VMAX, seed: SEED }, cfg));
+    resetVisual();
+    clearHistory();
+    state.acc = 0;
+    state.alpha = 1;
+    state.smooth = null;
+    state.flashId = -1;
+    syncControlsFromSim();
+    updateStats();
+  }
+
+  // ---- simulation advance -------------------------------------------------
+
+  function doStep() {
+    const cars = sim.cars;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      c.prevPos = c.pos;
+      c.pvx = c.vx;
+    }
+    sim.step();
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      const d = (c.pos - c.prevPos + N) % N;
+      c.vx += d;
+    }
+    recordRow();
+    updateStats();
+  }
+
+  function recordRow() {
+    const d = stImg.data;
+    // Shift every existing row one step down; newest row goes to row 0.
+    d.copyWithin(stRowBytes, 0, stRowBytes * (ROWS - 1));
+    // Clear the new row first, otherwise stale pixels from the previous top
+    // row survive wherever no car happens to pass this step.
+    for (let x = 0; x < N; x++) {
+      const o = x * 4;
+      d[o] = EMPTY_RGB[0]; d[o + 1] = EMPTY_RGB[1]; d[o + 2] = EMPTY_RGB[2]; d[o + 3] = 255;
+    }
+
+    // Paint the whole trajectory each car covered during this step, not just
+    // its destination. Otherwise fast cars leave gaps and the diagram looks
+    // like confetti instead of continuous world-lines.
+    for (const c of sim.cars) {
+      const col = SPEED_RGB[c.v] || SPEED_RGB[0];
+      const dist = c.v;
+      for (let j = 0; j <= dist; j++) {
+        const cell = (c.prevPos + j) % N;
+        const o = cell * 4;
+        d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
+      }
+    }
+
+    // Empty cells stay at the background colour. Since a car's path can be
+    // longer than one cell, some rows are fully painted where traffic is
+    // dense; that is exactly the signal we want.
+    stBufCtx.putImageData(stImg, 0, 0);
+  }
+
+  // ---- stats --------------------------------------------------------------
+
+  function updateStats() {
+    const s = sim.stats();
+    if (!state.smooth) {
+      state.smooth = { avgVNorm: s.avgVNorm, stoppedFrac: s.stoppedFrac, flow: s.flow, nCars: s.nCars };
+    } else {
+      const k = 0.12;
+      const e = state.smooth;
+      e.avgVNorm += (s.avgVNorm - e.avgVNorm) * k;
+      e.stoppedFrac += (s.stoppedFrac - e.stoppedFrac) * k;
+      e.flow += (s.flow - e.flow) * k;
+      e.nCars = s.nCars;
+    }
+    const e = state.smooth;
+    const speedEl = $('statSpeed');
+    const stopEl = $('statStopped');
+    const flowEl = $('statFlow');
+    speedEl.textContent = Math.round(e.avgVNorm * 100) + '%';
+    stopEl.textContent = Math.round(e.stoppedFrac * 100) + '%';
+    flowEl.textContent = e.flow.toFixed(2);
+    $('statCars').textContent = e.nCars;
+    speedEl.classList.toggle('good', e.avgVNorm > 0.75);
+    speedEl.classList.toggle('bad', e.avgVNorm < 0.35);
+    stopEl.classList.toggle('bad', e.stoppedFrac > 0.3);
+    $('clock').textContent = 't = ' + (sim.stepCount * STEP_MS / 1000).toFixed(1) + ' s';
+  }
+
+  // ---- rendering ----------------------------------------------------------
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  function drawRoad(now) {
+    const w = logicalW;
+    const h = logicalH;
+    const ctx = roadCtx;
+    ctx.clearRect(0, 0, w, h);
+
+    // Asphalt backdrop with a faint horizon glow.
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#080d14');
+    g.addColorStop(0.5, '#0c131d');
+    g.addColorStop(1, '#070b11');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    // Lane edges.
+    ctx.strokeStyle = 'rgba(120, 160, 200, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5 - 24); ctx.lineTo(w, h * 0.5 - 24);
+    ctx.moveTo(0, h * 0.5 + 24); ctx.lineTo(w, h * 0.5 + 24);
+    ctx.stroke();
+
+    // Dashed centre line.
+    ctx.setLineDash([10, 16]);
+    ctx.strokeStyle = 'rgba(150, 190, 230, 0.13)';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5); ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const cellW = w / N;
+    const carW = Math.max(4.5, cellW * 1.15);
+    const carH = 25;
+    const cy = h * 0.5;
+
+    for (const c of sim.cars) {
+      const xRaw = lerp(c.pvx, c.vx, state.alpha) * cellW;
+      const x = ((xRaw % w) + w) % w;
+      const color = SPEED_RGB[c.v] || SPEED_RGB[0];
+      const rgb = 'rgb(' + color[0] + ',' + color[1] + ',' + color[2] + ')';
+
+      for (let k = -1; k <= 1; k++) {
+        const xx = x + k * w;
+        if (xx < -carW * 2 || xx > w + carW * 2) continue;
+
+        ctx.save();
+        ctx.shadowColor = rgb;
+        ctx.shadowBlur = c.v === 0 ? 12 : 7;
+        ctx.fillStyle = rgb;
+        roundRect(ctx, xx - carW / 2, cy - carH / 2, carW, carH, Math.min(3, carW / 2));
+        ctx.fill();
+        ctx.restore();
+
+        // Smooth drivers get a white roof line.
+        if (c.av) {
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.fillRect(xx - carW / 2 + 1, cy - carH / 2 + 2, Math.max(1, carW - 2), 2);
+        }
+
+        // Flash for an injected jam.
+        if (c.id === state.flashId && now < state.flashUntil) {
+          const p = (state.flashUntil - now) / 800;
+          ctx.strokeStyle = 'rgba(255, 220, 120,' + (0.85 * p) + ')';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(xx, cy, carW + 6 + (1 - p) * 12, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Subtle vignette so the edges read as a loop seam.
+    const vg = ctx.createLinearGradient(0, 0, w, 0);
+    vg.addColorStop(0, 'rgba(6,9,14,0.55)');
+    vg.addColorStop(0.05, 'rgba(6,9,14,0)');
+    vg.addColorStop(0.95, 'rgba(6,9,14,0)');
+    vg.addColorStop(1, 'rgba(6,9,14,0.55)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    if (w < 2 * r) r = w / 2;
+    if (h < 2 * r) r = h / 2;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawSpaceTime() {
+    const ctx = stCtx;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, stW, stH);
+    ctx.drawImage(stBuf, 0, 0, stW, stH);
+
+    // "Now" glow line at the top.
+    const g = ctx.createLinearGradient(0, 0, 0, 10);
+    g.addColorStop(0, 'rgba(94, 242, 214, 0.16)');
+    g.addColorStop(1, 'rgba(94, 242, 214, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, stW, 10);
+
+    // Faint position grid every 20 cells.
+    ctx.strokeStyle = 'rgba(120, 160, 200, 0.055)';
+    ctx.lineWidth = 1;
+    const cellW = stW / N;
+    for (let x = 20; x < N; x += 20) {
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x * cellW) + 0.5, 0);
+      ctx.lineTo(Math.round(x * cellW) + 0.5, stH);
+      ctx.stroke();
+    }
+  }
+
+  // ---- loop ---------------------------------------------------------------
+
+  function frame(now) {
+    const dt = Math.min(now - state.last, 120);
+    state.last = now;
+
+    if (state.playing) {
+      state.acc += dt;
+      let guard = 0;
+      while (state.acc >= STEP_MS && guard < 10) {
+        state.acc -= STEP_MS;
+        doStep();
+        guard++;
+      }
+      state.alpha = Math.min(1, state.acc / STEP_MS);
+    } else {
+      state.alpha = 1;
+    }
+
+    drawRoad(now);
+    drawSpaceTime();
+    requestAnimationFrame(frame);
+  }
+
+  // ---- controls -----------------------------------------------------------
+
+  function syncControlsFromSim() {
+    $('density').value = Math.round(sim.density * 100);
+    $('noise').value = Math.round(sim.pBrake * 100);
+    $('av').value = Math.round(sim.avShare * 100);
+    $('densityVal').textContent = Math.round(sim.density * 100) + '%';
+    $('noiseVal').textContent = sim.pBrake.toFixed(2);
+    $('avVal').textContent = Math.round(sim.avShare * 100) + '%';
+  }
+
+  function currentCfg() {
+    return {
+      density: Number($('density').value) / 100,
+      pBrake: Number($('noise').value) / 100,
+      avShare: Number($('av').value) / 100,
+    };
+  }
+
+  function setPlaying(playing) {
+    state.playing = playing;
+    $('playBtn').textContent = playing ? '❚❚ PAUSE' : '▶ PLAY';
+    $('playBtn').setAttribute('aria-pressed', String(playing));
+    $('liveDot').classList.toggle('paused', !playing);
+  }
+
+  $('playBtn').addEventListener('click', () => setPlaying(!state.playing));
+
+  $('jamBtn').addEventListener('click', () => {
+    const car = sim.injectJam();
+    if (car) {
+      state.flashId = car.id;
+      state.flashUntil = performance.now() + 850;
+    }
+  });
+
+  $('resetBtn').addEventListener('click', () => {
+    configure(currentCfg());
+    setPlaying(true);
+    clearPresetActive();
+  });
+
+  $('density').addEventListener('input', () => {
+    $('densityVal').textContent = $('density').value + '%';
+    configure(currentCfg());
+    setPlaying(true);
+    clearPresetActive();
+  });
+
+  $('noise').addEventListener('input', () => {
+    sim.pBrake = Number($('noise').value) / 100;
+    $('noiseVal').textContent = sim.pBrake.toFixed(2);
+    clearPresetActive();
+  });
+
+  $('av').addEventListener('input', () => {
+    const share = Number($('av').value) / 100;
+    sim.setAvShare(share);
+    $('avVal').textContent = Math.round(share * 100) + '%';
+    clearPresetActive();
+  });
+
+  const PRESETS = {
+    free:      { density: 0.10, pBrake: 0.25, avShare: 0 },
+    jam:       { density: 0.25, pBrake: 0.40, avShare: 0 },
+    smooth20:  { density: 0.25, pBrake: 0.40, avShare: 0.20 },
+    smooth50:  { density: 0.25, pBrake: 0.40, avShare: 0.50 },
+    gridlock:  { density: 0.40, pBrake: 0.55, avShare: 0 },
+  };
+
+  function clearPresetActive() {
+    document.querySelectorAll('.preset').forEach((b) => b.classList.remove('active'));
+  }
+
+  document.querySelectorAll('.preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cfg = PRESETS[btn.dataset.preset];
+      if (!cfg) return;
+      configure(cfg);
+      setPlaying(true);
+      clearPresetActive();
+      btn.classList.add('active');
+      btn.blur();
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'SUMMARY') return;
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
+    else if (e.key === 'r' || e.key === 'R') { configure(currentCfg()); setPlaying(true); }
+    else if (e.key === 'j' || e.key === 'J') {
+      const car = sim.injectJam();
+      if (car) { state.flashId = car.id; state.flashUntil = performance.now() + 850; }
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    fitCanvases();
+    drawSpaceTime();
+  });
+
+  // ---- boot ---------------------------------------------------------------
+
+  fitCanvases();
+  resetVisual();
+  clearHistory();
+  updateStats();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

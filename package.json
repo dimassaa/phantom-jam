@@ -1,0 +1,26 @@
+{
+  "name": "phantom-jam",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An interactive, dependency-free traffic experiment: noise creates phantom jams that travel backwards; smooth drivers dissolve them.",
+  "keywords": [
+    "traffic-simulation",
+    "cellular-automata",
+    "nagel-schreckenberg",
+    "phantom-jam",
+    "traffic-flow",
+    "simulation",
+    "canvas",
+    "autonomous-vehicles"
+  ],
+  "author": "dimassaa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dimassaa/phantom-jam.git"
+  },
+  "scripts": {
+    "test": "node test.js",
+    "verify": "node verify.js"
+  },
+  "license": "MIT"
+}
